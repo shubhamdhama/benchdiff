@@ -8,8 +8,8 @@ import (
 )
 
 func TestBenchSuiteArtifactIsolation(t *testing.T) {
-	oldSuite := makeBenchSuite("old", "abc1234", "subject", []string{"FEATURE=false"}, false, true)
-	newSuite := makeBenchSuite("new", "abc1234", "subject", []string{"FEATURE=true"}, false, true)
+	oldSuite := makeBenchSuite("old", "abc1234", "subject", []string{"FEATURE=false"}, false, "", true)
+	newSuite := makeBenchSuite("new", "abc1234", "subject", []string{"FEATURE=true"}, false, "", true)
 
 	if oldSuite.artDir == newSuite.artDir {
 		t.Fatalf("old and new artifact directories must differ: %q", oldSuite.artDir)
@@ -23,7 +23,7 @@ func TestBenchSuiteArtifactIsolation(t *testing.T) {
 }
 
 func TestBenchSuiteLegacyArtifactDirectory(t *testing.T) {
-	suite := makeBenchSuite("old", "abc1234", "subject", nil, false, false)
+	suite := makeBenchSuite("old", "abc1234", "subject", nil, false, "", false)
 	if expected := testArtifactsDir(suite.ref); suite.artDir != expected {
 		t.Fatalf("expected legacy artifact directory %q, got %q", expected, suite.artDir)
 	}

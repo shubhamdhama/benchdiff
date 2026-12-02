@@ -66,6 +66,7 @@ Options:
                             configure the git repo so that 'go build' succeeds
       --preview             show benchdiff text output while benchmarks are being run (default true)
   -b  --bazel               build the test binaries with bazel
+      --cross     <platform> cross-compile with --config=cross<platform> (e.g. linux); requires --bazel
       --rebuild             rebuild test binaries instead of reusing ones cached
                             from an earlier run of the same commit
   -s  --sort      <order>   sort output by 'delta' (largest first) or 'name'
@@ -152,6 +153,7 @@ func run(ctx context.Context) error {
 	var cpuProfile, memProfile, mutexProfile bool
 	var threshold float64
 	var useBazel, rebuild bool
+	var cross string
 	var preview bool
 
 	pflag.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
@@ -160,6 +162,7 @@ func run(ctx context.Context) error {
 	pflag.BoolVarP(&outHTML, "html", "", false, "")
 	pflag.BoolVarP(&outSheets, "sheets", "", false, "")
 	pflag.BoolVarP(&useBazel, "bazel", "b", false, "")
+	pflag.StringVar(&cross, "cross", "", "")
 	pflag.BoolVar(&rebuild, "rebuild", false, "")
 	pflag.StringVarP(&oldRef, "old", "o", "", "")
 	pflag.StringVarP(&newRef, "new", "n", "", "")
@@ -188,6 +191,15 @@ func run(ctx context.Context) error {
 	}
 	pkgFilter := prArgs
 	sort.Strings(pkgFilter)
+
+	if cross != "" {
+		if cross != "linux" {
+			return errors.Errorf("--cross: unsupported platform %q; only \"linux\" is supported", cross)
+		}
+		if !useBazel {
+			return errors.New("--cross requires --bazel (-b)")
+		}
+	}
 
 	oldEnv, err := parseEnvOverrides(oldEnvValues)
 	if err != nil {
@@ -259,8 +271,8 @@ func run(ctx context.Context) error {
 
 	// Build the benchmark suites.
 	isolateArtifacts := envComparison || oldRef == newRef
-	oldSuite := makeBenchSuite("old", oldRef, oldSubject, oldEnv, useBazel, isolateArtifacts)
-	newSuite := makeBenchSuite("new", newRef, newSubject, newEnv, useBazel, isolateArtifacts)
+	oldSuite := makeBenchSuite("old", oldRef, oldSubject, oldEnv, useBazel, cross, isolateArtifacts)
+	newSuite := makeBenchSuite("new", newRef, newSubject, newEnv, useBazel, cross, isolateArtifacts)
 	oldSuite.setWorkspace(runTime)
 	newSuite.setWorkspace(runTime)
 	defer oldSuite.close()
@@ -391,7 +403,7 @@ func buildBenches(
 	// Suites with the same ref share binaries, so rebuild each at most once.
 	rebuilt := make(map[string]bool)
 	for _, bs := range bss {
-		cacheDir := testBinCacheDir(bs.ref, bs.useBazel, pkgFilter, postChck)
+		cacheDir := testBinCacheDir(bs.ref, bs.useBazel, bs.cross, pkgFilter, postChck)
 		if err := bs.build(pkgFilter, postChck, runTime, rebuild && !rebuilt[cacheDir]); err != nil {
 			return err
 		}
@@ -754,6 +766,7 @@ type benchSuite struct {
 	outFile          *os.File
 	binDir           string
 	useBazel         bool
+	cross            string
 	testFiles        fileSet
 }
 type fileSet map[string]struct{}
@@ -765,7 +778,7 @@ const (
 )
 
 func makeBenchSuite(
-	side, ref, subject string, env []string, useBazel, isolateArtifacts bool,
+	side, ref, subject string, env []string, useBazel bool, cross string, isolateArtifacts bool,
 ) benchSuite {
 	bs := benchSuite{
 		side:      side,
@@ -774,6 +787,7 @@ func makeBenchSuite(
 		env:       env,
 		testFiles: make(fileSet),
 		useBazel:  useBazel,
+		cross:     cross,
 	}
 	bs.isolateArtifacts = isolateArtifacts
 	bs.setWorkspace(time.Time{})
@@ -815,7 +829,7 @@ func (bs *benchSuite) build(
 
 	// Reuse the binaries already built for this ref and build configuration.
 	// Unlike outputs and profiles, they are shared across runs.
-	cacheDir := testBinCacheDir(bs.ref, bs.useBazel, pkgFilter, postChck)
+	cacheDir := testBinCacheDir(bs.ref, bs.useBazel, bs.cross, pkgFilter, postChck)
 	if !rebuild {
 		cachedDir, ok, err := currentBuild(cacheDir)
 		if err != nil {
@@ -855,7 +869,13 @@ func (bs *benchSuite) build(
 	defer spinner.Stop()
 	buildTestBin := buildTestBinWithGo
 	if bs.useBazel {
-		buildTestBin = buildTestBinWithBazel
+		var extraBazelArgs []string
+		if bs.cross != "" {
+			extraBazelArgs = []string{"--config=cross" + bs.cross}
+		}
+		buildTestBin = func(pkg, dst string) (string, bool, error) {
+			return buildTestBinWithBazel(pkg, dst, extraBazelArgs)
+		}
 	}
 	for i, pkg := range pkgs {
 		spinner.Update(ui.Fraction(i, len(pkgs)))

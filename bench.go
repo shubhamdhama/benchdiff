@@ -79,10 +79,17 @@ func testBinDirAt(t time.Time, ref string, pkgFilter []string) string {
 // testBinCacheDir returns the directory that caches benchdiff binaries for a
 // git ref across runs. The key covers the build inputs benchdiff controls.
 // Toolchain or environment changes are not detected and need --rebuild.
-func testBinCacheDir(ref string, useBazel bool, pkgFilter []string, postCheckout string) string {
+func testBinCacheDir(
+	ref string, useBazel bool, cross string, pkgFilter []string, postCheckout string,
+) string {
 	tool := "go"
 	if useBazel {
 		tool = "bazel"
+		// A cross-built binary targets a different platform than a native one,
+		// so the two must not share a cache entry.
+		if cross != "" {
+			tool += "-cross" + cross
+		}
 	}
 	h := fnv.New32a()
 	for _, s := range append(append([]string(nil), pkgFilter...), postCheckout) {
@@ -180,16 +187,19 @@ func buildTestBinWithGo(pkg, dst string) (string, bool, error) {
 // buildTestBinWithBazel builds a test binary, using Bazel, for the specified
 // package. It creates an executable script inplace of a binary that will invoke
 // the test binary with the correct runfiles, stored in a `<dst>.bazel`
-// directory alongside it.
-func buildTestBinWithBazel(pkg, dst string) (string, bool, error) {
+// directory alongside it. extraBazelArgs are inserted before the build target
+// (e.g. []string{"--config=crosslinux"} to cross-compile for an older glibc).
+func buildTestBinWithBazel(pkg, dst string, extraBazelArgs []string) (string, bool, error) {
 	dstBin := pkgToTestBin(pkg) // cockroachdb_cockroach_pkg_util_log
 	dstBazelDir := filepath.Join(dst, dstBin+".bazel")
 
 	relPkg := strings.TrimPrefix(pkg, "github.com/cockroachdb/cockroach/")
 	pathList := strings.Split(relPkg, string(filepath.Separator)) // ['pkg','util','log']
 	last := pathList[len(pathList)-1]                             // 'log'
-	// `bazel build //pkg/util/log:log_test`.
-	if _, err := capture("bazel", "build", "//"+relPkg+":"+last+"_test"); err != nil {
+	// `bazel build [extraBazelArgs...] //pkg/util/log:log_test`.
+	bazelArgs := append([]string{"build"}, extraBazelArgs...)
+	bazelArgs = append(bazelArgs, "//"+relPkg+":"+last+"_test")
+	if _, err := capture(append([]string{"bazel"}, bazelArgs...)...); err != nil {
 		return "", false, errors.Wrap(err, "building test binary")
 	}
 
